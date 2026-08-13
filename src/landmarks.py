@@ -31,6 +31,50 @@ def normalize_landmarks(points: np.ndarray) -> np.ndarray:
     return flat
 
 
+def _palm_length(points: np.ndarray) -> float:
+    """Wrist to middle-finger MCP — the natural size unit for a hand."""
+    d = float(np.linalg.norm(points[9] - points[0]))
+    return d if d > 1e-9 else 1.0
+
+
+def build_features(hands) -> np.ndarray:
+    """Combine one or two hands into the model's 88-dim input vector.
+
+    Two-handed signs need more than the two hands side by side: `Prayer` and
+    `Cross` use almost the same finger poses and are told apart entirely by
+    where the hands sit relative to each other. So the layout is
+
+        [ 0:42]  hand A, wrist-centred and scale-normalised
+        [42:84]  hand B, same treatment (all zeros when only one hand)
+        [   84]  1.0 if a second hand is present
+        [85:87]  B's wrist minus A's wrist, in units of A's palm length
+        [   87]  B's palm length over A's
+
+    Hands are ordered by wrist x, so "A" is always the left one on screen and
+    the encoding does not depend on MediaPipe's left/right classification,
+    which flips whenever the preview is mirrored.
+    """
+    feats = np.zeros(88, dtype=np.float64)
+    hands = [np.asarray(h, dtype=np.float64).reshape(21, 2)
+             for h in (hands or []) if h is not None]
+    if not hands:
+        return feats
+
+    hands = sorted(hands, key=lambda h: h[0][0])[:2]
+
+    feats[0:42] = normalize_landmarks(hands[0])
+    if len(hands) == 1:
+        return feats
+
+    feats[42:84] = normalize_landmarks(hands[1])
+    feats[84] = 1.0
+
+    palm_a = _palm_length(hands[0])
+    feats[85:87] = (hands[1][0] - hands[0][0]) / palm_a
+    feats[87] = _palm_length(hands[1]) / palm_a
+    return feats
+
+
 def landmarks_to_array(hand_landmarks, image_width: int, image_height: int) -> np.ndarray:
     """Convert a MediaPipe NormalizedLandmarkList to (21, 2) pixel coordinates."""
     return np.array(
@@ -75,9 +119,10 @@ class HandLandmarker:
         )
 
     def process(self, bgr_image: np.ndarray):
-        """Return (features, landmark_points, raw_result) for the first hand found.
+        """Return (features, hand_points, raw_result) for every hand detected.
 
-        features is a 42-dim vector ready for the classifier, or None if no hand.
+        features    88-dim vector ready for the classifier, or None if no hand
+        hand_points list of (21,2) pixel-coordinate arrays, ordered left to right
         """
         import cv2
 
@@ -89,9 +134,10 @@ class HandLandmarker:
             return None, None, result
 
         h, w = bgr_image.shape[:2]
-        hand = result.multi_hand_landmarks[0]
-        points = landmarks_to_array(hand, w, h)
-        return normalize_landmarks(points), points, result
+        points = [landmarks_to_array(hand, w, h)
+                  for hand in result.multi_hand_landmarks]
+        points = sorted(points, key=lambda p: p[0][0])[:2]
+        return build_features(points), points, result
 
     def draw(self, bgr_image: np.ndarray, result) -> np.ndarray:
         """Draw the hand skeleton onto a copy of the frame."""

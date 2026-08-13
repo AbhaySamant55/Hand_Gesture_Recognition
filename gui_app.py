@@ -34,6 +34,7 @@ DANGER = "#E5534B"
 
 class GestureApp(ctk.CTk):
     VIDEO_W, VIDEO_H = 640, 480
+    TOP_N = 6                      # confidence rows shown, of 16 gestures
 
     def __init__(self):
         super().__init__()
@@ -108,6 +109,9 @@ class GestureApp(ctk.CTk):
         self.mirror_switch = ctk.CTkSwitch(controls, text="Mirror", command=self._toggle_mirror)
         self.mirror_switch.select()
         self.mirror_switch.pack(side="left", padx=16)
+        self.hands_label = ctk.CTkLabel(controls, text="hands: 0",
+                                        text_color="#9A9A9A")
+        self.hands_label.pack(side="left", padx=6)
         self.fps_label = ctk.CTkLabel(controls, text="— FPS", text_color="#9A9A9A")
         self.fps_label.pack(side="right")
 
@@ -124,22 +128,28 @@ class GestureApp(ctk.CTk):
                                        font=ctk.CTkFont(size=13), text_color="#9A9A9A")
         self.conf_label.grid(row=2, column=0, sticky="w", padx=18, pady=(0, 14))
 
-        ctk.CTkLabel(right, text="CLASS CONFIDENCE", font=ctk.CTkFont(size=12, weight="bold"),
-                     text_color="#8A8A8A").grid(row=3, column=0, sticky="w", padx=18, pady=(4, 6))
+        ctk.CTkLabel(right, text=f"TOP {self.TOP_N} OF {len(self.labels)} GESTURES",
+                     font=ctk.CTkFont(size=12, weight="bold"),
+                     text_color="#8A8A8A").grid(row=3, column=0, sticky="w",
+                                                padx=18, pady=(4, 6))
 
+        # 16 static bars would not fit, so a fixed set of rows is relabelled
+        # each frame to show whichever gestures currently rank highest.
         bars = ctk.CTkFrame(right, fg_color="transparent")
         bars.grid(row=4, column=0, sticky="ew", padx=18)
         bars.grid_columnconfigure(1, weight=1)
-        self.bars, self.bar_values = [], []
-        for i, name in enumerate(self.labels):
-            ctk.CTkLabel(bars, text=name, width=90, anchor="w",
-                         font=ctk.CTkFont(size=13)).grid(row=i, column=0, sticky="w", pady=4)
+        self.bar_names, self.bars, self.bar_values = [], [], []
+        for i in range(self.TOP_N):
+            name = ctk.CTkLabel(bars, text="—", width=104, anchor="w",
+                                font=ctk.CTkFont(size=13))
+            name.grid(row=i, column=0, sticky="w", pady=4)
             bar = ctk.CTkProgressBar(bars, height=13, progress_color=ACCENT)
             bar.set(0)
             bar.grid(row=i, column=1, sticky="ew", padx=8, pady=4)
             val = ctk.CTkLabel(bars, text="0%", width=46, anchor="e",
                                font=ctk.CTkFont(size=12), text_color="#9A9A9A")
             val.grid(row=i, column=2, sticky="e", pady=4)
+            self.bar_names.append(name)
             self.bars.append(bar)
             self.bar_values.append(val)
 
@@ -201,9 +211,8 @@ class GestureApp(ctk.CTk):
         self.video_label.image = None
         self.pred_label.configure(text="—", text_color="white")
         self.conf_label.configure(text="show a hand to the camera")
-        for bar, val in zip(self.bars, self.bar_values):
-            bar.set(0)
-            val.configure(text="0%")
+        self._clear_bars()
+        self.hands_label.configure(text="hands: 0")
         self.fps_label.configure(text="— FPS")
 
     def _capture_loop(self):
@@ -225,8 +234,9 @@ class GestureApp(ctk.CTk):
                 if self._mirror:
                     frame = cv2.flip(frame, 1)
 
-                features, _, result = landmarker.process(frame)
+                features, points, result = landmarker.process(frame)
                 annotated = landmarker.draw(frame, result)
+                n_hands = len(points) if points is not None else 0
 
                 probs = None
                 if features is not None:
@@ -239,7 +249,7 @@ class GestureApp(ctk.CTk):
 
                 rgb = cv2.cvtColor(annotated, cv2.COLOR_BGR2RGB)
                 with self._frame_lock:
-                    self._latest = (rgb, probs)
+                    self._latest = (rgb, probs, n_hands)
                 self._fps_times.append(time.perf_counter())
         cap.release()
 
@@ -250,11 +260,12 @@ class GestureApp(ctk.CTk):
             self._latest = None
 
         if payload is not None:
-            rgb, probs = payload
+            rgb, probs, n_hands = payload
             img = ctk.CTkImage(Image.fromarray(rgb),
                                size=(self.VIDEO_W, self.VIDEO_H))
             self.video_label.configure(image=img, text="")
             self.video_label.image = img
+            self.hands_label.configure(text=f"hands: {n_hands}")
             self._update_prediction(probs)
 
             if len(self._fps_times) >= 2:
@@ -265,20 +276,29 @@ class GestureApp(ctk.CTk):
 
         self.after(15, self._refresh)
 
+    def _clear_bars(self):
+        for name, bar, val in zip(self.bar_names, self.bars, self.bar_values):
+            name.configure(text="—", text_color="#7A7A7A")
+            bar.set(0)
+            val.configure(text="0%")
+
     def _update_prediction(self, probs):
         if probs is None:
             self._smooth.clear()
             self.pred_label.configure(text="—", text_color="white")
             self.conf_label.configure(text="no hand detected")
-            for bar, val in zip(self.bars, self.bar_values):
-                bar.set(0)
-                val.configure(text="0%")
+            self._clear_bars()
             return
 
-        for i, (bar, val) in enumerate(zip(self.bars, self.bar_values)):
-            p = float(probs[i]) if i < len(probs) else 0.0
-            bar.set(p)
-            val.configure(text=f"{p * 100:.0f}%")
+        # relabel the fixed rows with whichever gestures rank highest now
+        order = np.argsort(probs)[::-1][:self.TOP_N]
+        for slot, idx in enumerate(order):
+            p = float(probs[idx])
+            self.bar_names[slot].configure(
+                text=self.labels[idx],
+                text_color="white" if slot == 0 else "#9A9A9A")
+            self.bars[slot].set(p)
+            self.bar_values[slot].configure(text=f"{p * 100:.0f}%")
 
         top = int(np.argmax(probs))
         conf = float(probs[top])

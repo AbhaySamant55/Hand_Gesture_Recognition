@@ -8,27 +8,32 @@ from sklearn.model_selection import train_test_split
 from . import config
 
 
-def load_dataset(csv_path=None):
-    """Read the landmark CSV.
+def load_dataset(path=None):
+    """Load the assembled 16-class dataset (88 features per sample).
 
-    Layout is `label, x0, y0, x1, y1, ... x20, y20` with no header row —
-    42 features per sample, already wrist-relative and scale-normalised.
+    Built by `python -m src.build_dataset` from the real recordings plus the
+    synthesised signs.
     """
-    csv_path = csv_path or config.KEYPOINT_CSV
-    if not csv_path.exists():
+    path = path or config.DATASET_NPZ
+    if not path.exists():
         raise FileNotFoundError(
-            f"{csv_path} not found. Run `python -m src.download_data` first."
+            f"{path} not found. Run `python -m src.build_dataset` first."
         )
 
-    df = pd.read_csv(csv_path, header=None)
-    if df.shape[1] != config.NUM_FEATURES + 1:
+    data = np.load(path, allow_pickle=True)
+    X = data["X"].astype(np.float32)
+    y = data["y"].astype(np.int64)
+    if X.shape[1] != config.NUM_FEATURES:
         raise ValueError(
-            f"Expected {config.NUM_FEATURES + 1} columns, got {df.shape[1]}"
+            f"Expected {config.NUM_FEATURES} features, got {X.shape[1]}"
         )
-
-    y = df.iloc[:, 0].to_numpy(dtype=np.int64)
-    X = df.iloc[:, 1:].to_numpy(dtype=np.float32)
     return X, y
+
+
+def load_origins(path=None) -> np.ndarray:
+    """Per-sample provenance tag: recorded / recorded (yours) / synthesised."""
+    path = path or config.DATASET_NPZ
+    return np.load(path, allow_pickle=True)["origins"]
 
 
 def split(X, y, test_size=config.TEST_SIZE, random_state=config.RANDOM_STATE):

@@ -96,9 +96,19 @@ def train_keras_mlp(X_train, y_train, X_test, y_test, num_classes: int):
 def main() -> None:
     labels = config.load_labels()
     X, y = load_dataset()
+    two_handed = X[:, 84] > 0.5
     print(f"Dataset: {X.shape[0]} samples x {X.shape[1]} features, "
-          f"{len(np.unique(y))} gestures\n")
-    print(class_distribution(y, labels).to_string(index=False), "\n")
+          f"{len(np.unique(y))} gestures "
+          f"({two_handed.sum()} two-handed, {two_handed.mean():.1%})\n")
+
+    dist = class_distribution(y, labels)
+    try:
+        from .dataset import load_origins
+        origins = load_origins()
+        dist["source"] = [origins[y == i][0] for i in dist["id"]]
+    except Exception:
+        pass
+    print(dist.to_string(index=False), "\n")
 
     X_train, X_test, y_train, y_test = split(X, y)
     print(f"Train {X_train.shape[0]} / Test {X_test.shape[0]}\n")

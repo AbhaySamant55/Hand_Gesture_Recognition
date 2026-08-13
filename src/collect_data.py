@@ -1,106 +1,152 @@
-"""Record your own gestures from the webcam and append them to the dataset.
+"""Record your own examples of any gesture, one or two hands.
 
-Run it, hold a gesture, and press the number key of the class you are recording.
-Every frame captured while the key is held down is appended to keypoint.csv in
-exactly the same format as the shipped data, so `python -m src.train` picks it
-up with no further changes.
+Twelve of the sixteen gestures ship with synthesised data. Anything you record
+here **replaces** the synthetic version of that class when you next run
+`build_dataset`, so a few minutes of recording turns a synthesised class into a
+recorded one.
 
-    python -m src.collect_data
-    python -m src.collect_data --label "Thumbs Up"
+    python -m src.collect_data                  # start on the first gesture
+    python -m src.collect_data --gesture Peace  # start on a specific one
 
 Keys:
-    0-9    record a sample for that class id
-    n      register a new class name (typed in the terminal)
-    q/ESC  quit
+    SPACE (hold)  record frames for the selected gesture
+    n / p         next / previous gesture
+    d             delete everything recorded for this gesture
+    q or ESC      quit
+
+Then:
+    python -m src.build_dataset
+    python -m src.train
 """
 from __future__ import annotations
 
 import argparse
-import csv
 
 import cv2
+import numpy as np
 
 from . import config
+from .gestures import GESTURES, GESTURE_NAMES
 from .landmarks import HandLandmarker
 
-
-def append_sample(label_id: int, features) -> None:
-    with open(config.KEYPOINT_CSV, "a", newline="", encoding="utf-8") as fh:
-        csv.writer(fh).writerow([label_id, *[f"{v}" for v in features]])
+REC_DIR = config.RAW_DIR / "recorded"
 
 
-def register_label(name: str) -> int:
-    labels = config.load_labels()
-    if name in labels:
-        return labels.index(name)
-    labels.append(name)
-    config.LABELS_CSV.write_text("\n".join(labels) + "\n", encoding="utf-8")
-    return len(labels) - 1
+def csv_path(name: str):
+    return REC_DIR / f"{name.replace(' ', '_')}.csv"
+
+
+def count_recorded(name: str) -> int:
+    path = csv_path(name)
+    if not path.exists():
+        return 0
+    with open(path, "r", encoding="utf-8") as fh:
+        return sum(1 for line in fh if line.strip())
+
+
+def append_sample(name: str, hands: list[np.ndarray]) -> None:
+    """One row = the raw landmark coordinates of every hand, concatenated."""
+    REC_DIR.mkdir(parents=True, exist_ok=True)
+    row = np.concatenate([h.reshape(-1) for h in hands])
+    with open(csv_path(name), "a", encoding="utf-8") as fh:
+        fh.write(",".join(f"{v:.6f}" for v in row) + "\n")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--label", help="register/select this class name on startup")
+    parser.add_argument("--gesture", help="gesture to start on")
     parser.add_argument("--camera", type=int, default=0)
     args = parser.parse_args()
 
-    if args.label:
-        register_label(args.label)
+    index = 0
+    if args.gesture:
+        matches = [i for i, n in enumerate(GESTURE_NAMES)
+                   if n.lower() == args.gesture.lower()]
+        if not matches:
+            raise SystemExit(f"Unknown gesture {args.gesture!r}. "
+                             f"Choose from: {GESTURE_NAMES}")
+        index = matches[0]
 
-    labels = config.load_labels()
-    print("Classes:", {i: n for i, n in enumerate(labels)})
-    print("Hold a gesture and press its number key to record. 'n' = new class, 'q' = quit.")
+    print(f"{len(GESTURE_NAMES)} gestures. Hold SPACE to record, "
+          f"n/p to change gesture, q to quit.\n")
+    for i, name in enumerate(GESTURE_NAMES):
+        g = GESTURES[name]
+        print(f"  {i:>2} {name:<13} {g['hands_required']} hand(s)  "
+              f"[{g['source']}]  recorded so far: {count_recorded(name)}")
 
-    cap = cv2.VideoCapture(args.camera)
+    cap = cv2.VideoCapture(args.camera, cv2.CAP_DSHOW)
     if not cap.isOpened():
         raise SystemExit(f"Could not open camera {args.camera}")
 
-    counts = {i: 0 for i in range(len(labels))}
-    with HandLandmarker() as landmarker:
+    session = {n: 0 for n in GESTURE_NAMES}
+    with HandLandmarker(max_num_hands=2) as landmarker:
         while True:
             ok, frame = cap.read()
             if not ok:
                 break
             frame = cv2.flip(frame, 1)
-            features, _, result = landmarker.process(frame)
+
+            features, points, result = landmarker.process(frame)
             view = landmarker.draw(frame, result)
+            n_hands = len(points) if points is not None else 0
+
+            name = GESTURE_NAMES[index]
+            gesture = GESTURES[name]
+            needed = gesture["hands_required"]
+            ready = points is not None and n_hands == needed
 
             key = cv2.waitKey(1) & 0xFF
             if key in (ord("q"), 27):
                 break
             if key == ord("n"):
-                cap.release()
-                cv2.destroyAllWindows()
-                name = input("New class name: ").strip()
-                if name:
-                    new_id = register_label(name)
-                    labels = config.load_labels()
-                    counts.setdefault(new_id, 0)
-                    print(f"Registered '{name}' as class {new_id}")
-                cap = cv2.VideoCapture(args.camera)
+                index = (index + 1) % len(GESTURE_NAMES)
                 continue
-            if ord("0") <= key <= ord("9") and features is not None:
-                cls = key - ord("0")
-                if cls < len(labels):
-                    append_sample(cls, features)
-                    counts[cls] = counts.get(cls, 0) + 1
+            if key == ord("p"):
+                index = (index - 1) % len(GESTURE_NAMES)
+                continue
+            if key == ord("d"):
+                csv_path(name).unlink(missing_ok=True)
+                session[name] = 0
+                print(f"deleted recordings for {name}")
+                continue
+            if key == 32 and ready:                      # SPACE
+                append_sample(name, points)
+                session[name] += 1
 
-            banner = "  ".join(
-                f"{i}:{n}={counts.get(i, 0)}" for i, n in enumerate(labels)
-            )
-            cv2.putText(view, banner, (10, 25), cv2.FONT_HERSHEY_SIMPLEX,
-                        0.55, (0, 255, 0), 2)
-            cv2.putText(view, "hand: " + ("yes" if features is not None else "no"),
-                        (10, view.shape[0] - 15), cv2.FONT_HERSHEY_SIMPLEX,
-                        0.6, (0, 255, 255), 2)
+            # ---------------------------------------------------------- HUD
+            h = view.shape[0]
+            cv2.rectangle(view, (0, 0), (view.shape[1], 78), (0, 0, 0), -1)
+            cv2.putText(view, f"{index}: {name}", (12, 30),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 255, 140), 2)
+            cv2.putText(view,
+                        f"needs {needed} hand(s) | detected {n_hands} | "
+                        f"saved {count_recorded(name)} (+{session[name]} this run)",
+                        (12, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.55,
+                        (220, 220, 220), 1)
+
+            if ready:
+                msg, color = "HOLD SPACE TO RECORD", (0, 255, 140)
+            elif n_hands == 0:
+                msg, color = "no hand detected", (0, 165, 255)
+            else:
+                msg, color = f"show {needed} hand(s), seeing {n_hands}", (0, 165, 255)
+            cv2.putText(view, msg, (12, h - 18), cv2.FONT_HERSHEY_SIMPLEX,
+                        0.7, color, 2)
+            cv2.putText(view, gesture["about"][:64], (12, h - 44),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.45, (170, 170, 170), 1)
+
             cv2.imshow("Collect gesture data", view)
 
     cap.release()
     cv2.destroyAllWindows()
-    total = sum(counts.values())
-    print(f"Recorded {total} new samples: {counts}")
+
+    total = sum(session.values())
+    print(f"\nRecorded {total} new samples this session:")
+    for name, n in session.items():
+        if n:
+            print(f"  {name:<13} +{n}  (total {count_recorded(name)})")
     if total:
-        print("Now re-train with:  python -m src.train")
+        print("\nNext:  python -m src.build_dataset && python -m src.train")
 
 
 if __name__ == "__main__":

@@ -40,21 +40,22 @@ def load_landmarker():
 
 
 def predict(image_bgr, bundle, landmarker):
-    features, _, result = landmarker.process(image_bgr)
+    features, points, result = landmarker.process(image_bgr)
     annotated = landmarker.draw(image_bgr, result)
     if features is None:
-        return None, None, annotated
+        return None, None, annotated, 0
     model = bundle["model"]
     x = features.reshape(1, -1).astype(np.float32)
     probs = (model.predict_proba(x)[0] if hasattr(model, "predict_proba")
              else np.eye(len(bundle["labels"]))[int(model.predict(x)[0])])
-    return int(np.argmax(probs)), probs, annotated
+    return int(np.argmax(probs)), probs, annotated, len(points)
 
 
 st.title("✋ Hand Gesture Recognition")
 st.caption(
-    "MediaPipe hand landmarks → 42-dim normalised feature vector → classifier. "
-    "Position- and scale-invariant, so it works at any distance from the camera."
+    "MediaPipe hand landmarks → 88-dim feature vector → classifier. "
+    "**16 gestures, 5 of them two-handed.** Position- and scale-invariant, so "
+    "it works at any distance from the camera."
 )
 
 bundle = load_model()
@@ -81,9 +82,16 @@ with st.sidebar:
                 use_container_width=True,
             )
     st.divider()
-    st.write("**Classes**")
-    for i, name in enumerate(labels):
-        st.write(f"`{i}` {name}")
+    st.write("**Gesture vocabulary**")
+    from src.gestures import GESTURES
+    st.dataframe(
+        pd.DataFrame([{
+            "gesture": n,
+            "hands": GESTURES[n]["hands_required"],
+            "data": "recorded" if GESTURES[n]["source"].startswith("recorded")
+                    else "synth",
+        } for n in labels]),
+        use_container_width=True, hide_index=True, height=300)
     st.divider()
     st.info("For a live video feed, run `python gui_app.py`.")
 
@@ -103,13 +111,14 @@ with tab_upload:
         image_bgr = cv2.cvtColor(np.array(pil), cv2.COLOR_RGB2BGR)
 
 if image_bgr is not None:
-    with st.spinner("Detecting hand ..."):
-        idx, probs, annotated = predict(image_bgr, bundle, load_landmarker())
+    with st.spinner("Detecting hands ..."):
+        idx, probs, annotated, n_hands = predict(image_bgr, bundle, load_landmarker())
 
     left, right = st.columns([3, 2])
     with left:
         st.image(cv2.cvtColor(annotated, cv2.COLOR_BGR2RGB),
-                 caption="Detected hand landmarks", use_container_width=True)
+                 caption=f"Detected landmarks — {n_hands} hand(s)",
+                 use_container_width=True)
 
     with right:
         if idx is None:
@@ -119,9 +128,22 @@ if image_bgr is not None:
             )
         else:
             st.success(f"### {labels[idx]}")
-            st.metric("Confidence", f"{probs[idx]:.1%}")
-            st.write("**Class confidence**")
-            df = pd.DataFrame({"gesture": labels, "confidence": probs}).set_index("gesture")
+            c1, c2 = st.columns(2)
+            c1.metric("Confidence", f"{probs[idx]:.1%}")
+            c2.metric("Hands seen", n_hands)
+
+            from src.gestures import GESTURES
+            st.caption(GESTURES[labels[idx]]["about"])
+            needed = GESTURES[labels[idx]]["hands_required"]
+            if needed != n_hands:
+                st.warning(
+                    f"'{labels[idx]}' is a {needed}-hand sign but {n_hands} "
+                    f"hand(s) were detected — the prediction is unreliable.")
+
+            st.write("**Top 6 of 16 gestures**")
+            top = np.argsort(probs)[::-1][:6]
+            df = pd.DataFrame({"gesture": [labels[i] for i in top],
+                               "confidence": probs[top]}).set_index("gesture")
             st.bar_chart(df, height=260)
             st.dataframe(
                 df.style.format("{:.2%}").background_gradient(cmap="Greens"),
