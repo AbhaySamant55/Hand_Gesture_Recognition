@@ -17,7 +17,11 @@ from __future__ import annotations
 import numpy as np
 
 # ----------------------------------------------------------- finger shorthand
-E, C = "extended", "curled"
+# A = "don't care": used where a finger genuinely varies between people and
+# insisting on a state does more harm than good. Real Point recordings are
+# split between thumb-tucked and thumb-alongside, so demanding "curled" there
+# mislabelled a third of them.
+E, C, A = "extended", "curled", "any"
 
 
 def _spec(thumb, index, middle, ring, pinky) -> dict[str, str]:
@@ -33,20 +37,27 @@ ONE_HANDED: dict[str, dict] = {
         "about": "All five fingers extended. The universal stop / hello sign.",
     },
     "Fist": {
+        # thumb "extended" here means lying alongside the fist rather than
+        # folded across the palm — recorded fists score 0.960 on that measure
+        # against 0.282 for a pointing hand, so it usefully separates the two
         "spec": _spec(E, C, C, C, C), "orient": "any",
         "source": "recorded", "real_label": 1,
-        # Fist, Thumbs Up and Thumbs Down have the *same* finger configuration
-        # and differ only by rotation, so the recorded `Close` captures are
-        # split between them by where the thumb points. Without this the three
-        # classes overlap: 43.5% of the raw Fist recordings are thumbs-up.
-        "real_filter": {"rule": "not_vertical", "finger": "thumb", "tol": 40.0},
-        "about": "Fingers curled into the palm, thumb along the outside, "
-                 "held so the thumb is not pointing straight up or down.",
+        # Fist and Thumbs Up share a finger configuration. They are separated by
+        # how far the thumb stands clear of the curled fingers, NOT by rotation:
+        # a fist turned so its thumb points upward is still a fist. Measured
+        # protrusion is 0.60-0.72 for recorded fists against 1.65 for a spread
+        # thumb, so 0.95 sits comfortably between them.
+        "thumb_protrusion": {"max": 0.95},
+        "about": "All four fingers curled into the palm with the thumb held "
+                 "against them, in any orientation.",
     },
     "Point": {
-        "spec": _spec(C, E, C, C, C), "orient": "any",
+        "spec": _spec(A, E, C, C, C), "orient": "any",
         "source": "recorded", "real_label": 2,
-        "about": "Index extended, everything else curled.",
+        # the thumb is deliberately unconstrained here; Gun is separated from
+        # Point by the thumb-to-index angle instead, which is measurable
+        "about": "Index extended, the other fingers curled. The thumb may be "
+                 "tucked or resting alongside.",
     },
     "OK": {
         "spec": _spec(E, C, E, E, E), "orient": "any",
@@ -58,22 +69,26 @@ ONE_HANDED: dict[str, dict] = {
         "source": "synthesised",
         "about": "Index and middle extended in a V, held upright.",
     },
+    # NOTE: the shipped recordings contain no genuine thumbs-up. Every "Close"
+    # capture is a fist; the ones whose thumb points upward have *lower* thumb
+    # protrusion (0.603) than the rest (0.718), i.e. they are rotated fists.
+    # These two are therefore synthesised, and the thumb_protrusion floor is
+    # what actually distinguishes them from Fist. Record real examples with
+    #     python -m src.collect_data --gesture "Thumbs Up"
+    # to replace the synthetic version.
     "Thumbs Up": {
         "spec": _spec(E, C, C, C, C), "orient": ("point_up", "thumb"),
-        "orient_jitter": 20.0, "source": "recorded", "real_label": 1,
-        # the thumb-up half of the recorded Close captures — real data, not
-        # synthesised, recovered by partitioning on orientation
-        "real_filter": {"rule": "up", "finger": "thumb", "tol": 40.0},
-        "about": "A fist rotated so the extended thumb points upward.",
+        "orient_jitter": 20.0, "source": "synthesised",
+        "thumb_protrusion": {"min": 0.95},
+        "about": "A closed fist with the thumb extended clear of it, pointing "
+                 "up. The thumb must stand away from the fingers — a fist "
+                 "merely rotated thumb-upward is still a Fist.",
     },
     "Thumbs Down": {
         "spec": _spec(E, C, C, C, C), "orient": ("point_down", "thumb"),
-        "orient_jitter": 20.0, "source": "recorded", "real_label": 1,
-        "real_filter": {"rule": "down", "finger": "thumb", "tol": 40.0},
-        "min_samples": 900,     # only ~43 recorded, so top up with synthesis
-        "about": "The same hand shape as Thumbs Up, inverted. Only the global "
-                 "rotation separates the two — which is exactly why the "
-                 "features keep orientation instead of normalising it away.",
+        "orient_jitter": 20.0, "source": "synthesised",
+        "thumb_protrusion": {"min": 0.95},
+        "about": "The same shape as Thumbs Up, inverted.",
     },
     "Rock On": {
         "spec": _spec(C, E, C, C, E), "orient": ("point_up", "index"),
@@ -83,6 +98,9 @@ ONE_HANDED: dict[str, dict] = {
     "Call Me": {
         "spec": _spec(E, C, C, C, E), "orient": ("point_up", "thumb"),
         "orient_jitter": 35.0, "source": "synthesised",
+        # both the extended little finger and a genuinely protruding thumb are
+        # required, so a plain fist cannot drift into this class
+        "thumb_protrusion": {"min": 0.95},
         "about": "Thumb and little finger extended, the classic phone shape.",
     },
     "Three": {
@@ -90,9 +108,18 @@ ONE_HANDED: dict[str, dict] = {
         "source": "synthesised",
         "about": "Index, middle and ring extended.",
     },
+    "Four": {
+        "spec": _spec(C, E, E, E, E), "orient": ("point_up", "middle"),
+        "source": "synthesised",
+        "about": "All four fingers extended with the thumb folded in.",
+    },
     "Gun": {
         "spec": _spec(E, E, C, C, C), "orient": ("point_up", "index"),
         "orient_jitter": 40.0, "source": "synthesised",
+        # the L shape is the whole point: thumb roughly square to the index.
+        # Thumb extension alone (AUC 0.79) cannot separate this from Point.
+        "thumb_index_angle": {"min": 45.0, "max": 135.0},
+        "thumb_protrusion": {"min": 0.85},
         "about": "Thumb up and index forward in an L shape.",
     },
 }
@@ -161,12 +188,24 @@ TWO_HANDED: dict[str, dict] = {
     },
 }
 
+# A catch-all for hands that are not making any of the defined signs. Without
+# it every stray hand position is forced into one of the real classes. It has no
+# geometric definition — "not any of the others" is not a shape — so the rule
+# engine skips it and relies on its confidence threshold instead, while the
+# learned model can use it as a genuine class when HaGRID data is imported.
+NO_GESTURE = {
+    "spec": _spec(A, A, A, A, A), "orient": "any",
+    "source": "synthesised", "rule_exempt": True, "hands_required": 1,
+    "about": "No recognised sign — a hand that is visible but idle.",
+}
+
 # ------------------------------------------------------------------ registry
 GESTURES: dict[str, dict] = {}
 for _name, _g in ONE_HANDED.items():
     GESTURES[_name] = {**_g, "hands_required": 1}
 for _name, _g in TWO_HANDED.items():
     GESTURES[_name] = {**_g, "hands_required": 2}
+GESTURES["No Gesture"] = dict(NO_GESTURE)
 
 GESTURE_NAMES: list[str] = list(GESTURES)
 NUM_GESTURES = len(GESTURE_NAMES)

@@ -48,6 +48,16 @@ class GestureApp(ctk.CTk):
 
         self.bundle = self._load_model()
         self.labels: list[str] = self.bundle["labels"] if self.bundle else config.load_labels()
+        self.asl = self._load_asl()
+        self.mode = "gesture"          # or "asl"
+
+        # The geometric classifier is the default. The learned model reaches 96%
+        # on its own test set, but 10 of its classes were trained on synthesised
+        # samples and it confuses Thumbs Up with Call Me on a real webcam. The
+        # rule engine measures the little finger instead of inferring it.
+        from src.rules import RuleClassifier
+        self.rules = RuleClassifier()
+        self.classifier = "geometric"  # or "learned"
 
         # shared state between the capture thread and the UI thread
         self._frame_lock = threading.Lock()
@@ -72,6 +82,34 @@ class GestureApp(ctk.CTk):
             print("Failed to load model:", exc)
             return None
 
+    def _load_asl(self):
+        """The ASL letter model — landmark-based if available, else the CNN."""
+        try:
+            from src.asl import is_available, load_best
+            if not is_available():
+                return None
+            model = load_best()
+            print(f"ASL letters: {getattr(model, 'kind', 'cnn')} model, "
+                  f"{len(model.letters)} classes")
+            return model
+        except Exception as exc:
+            print("ASL letters unavailable:", exc)
+            return None
+
+    def active_labels(self) -> list[str]:
+        """Names for whichever classifier is currently producing probabilities.
+
+        These must line up exactly: the geometric engine and the learned model
+        can disagree on how many classes exist (a gesture added to gestures.py
+        is known to the rules immediately, but only to the model after a
+        retrain), and indexing one list with the other's argmax crashes.
+        """
+        if self.mode == "asl" and self.asl:
+            return self.asl.letters
+        if self.classifier == "geometric":
+            return self.rules.labels
+        return self.labels
+
     # --------------------------------------------------------------------- ui
     def _build_ui(self):
         self.grid_columnconfigure(0, weight=3)
@@ -85,11 +123,17 @@ class GestureApp(ctk.CTk):
             header, text="  Hand Gesture Recognition",
             font=ctk.CTkFont(size=21, weight="bold"),
         ).pack(side="left", padx=14, pady=12)
-        model_name = self.bundle["name"].replace("_", " ").title() if self.bundle else "no model"
-        ctk.CTkLabel(
-            header, text=f"MediaPipe landmarks  ·  {model_name}  ",
-            font=ctk.CTkFont(size=13), text_color="#9A9A9A",
-        ).pack(side="right", padx=14)
+        self.header_info = ctk.CTkLabel(
+            header, text="Geometric rules  ·  calibrated on real hands  ",
+            font=ctk.CTkFont(size=13), text_color="#9A9A9A")
+        self.header_info.pack(side="right", padx=14)
+
+        if self.asl is not None:
+            self.mode_switch = ctk.CTkSegmentedButton(
+                header, values=["16 Gestures", "24 ASL Letters"],
+                command=self._set_mode)
+            self.mode_switch.set("16 Gestures")
+            self.mode_switch.pack(side="right", padx=10)
 
         # ------------------------------------------------------- video panel
         left = ctk.CTkFrame(self, corner_radius=10)
@@ -109,6 +153,10 @@ class GestureApp(ctk.CTk):
         self.mirror_switch = ctk.CTkSwitch(controls, text="Mirror", command=self._toggle_mirror)
         self.mirror_switch.select()
         self.mirror_switch.pack(side="left", padx=16)
+        self.clf_switch = ctk.CTkSwitch(controls, text="Geometric",
+                                        command=self._toggle_classifier)
+        self.clf_switch.select()
+        self.clf_switch.pack(side="left", padx=(0, 12))
         self.hands_label = ctk.CTkLabel(controls, text="hands: 0",
                                         text_color="#9A9A9A")
         self.hands_label.pack(side="left", padx=6)
@@ -128,10 +176,10 @@ class GestureApp(ctk.CTk):
                                        font=ctk.CTkFont(size=13), text_color="#9A9A9A")
         self.conf_label.grid(row=2, column=0, sticky="w", padx=18, pady=(0, 14))
 
-        ctk.CTkLabel(right, text=f"TOP {self.TOP_N} OF {len(self.labels)} GESTURES",
-                     font=ctk.CTkFont(size=12, weight="bold"),
-                     text_color="#8A8A8A").grid(row=3, column=0, sticky="w",
-                                                padx=18, pady=(4, 6))
+        self.section_label = ctk.CTkLabel(
+            right, text=f"TOP {self.TOP_N} OF {len(self.labels)} GESTURES",
+            font=ctk.CTkFont(size=12, weight="bold"), text_color="#8A8A8A")
+        self.section_label.grid(row=3, column=0, sticky="w", padx=18, pady=(4, 6))
 
         # 16 static bars would not fit, so a fixed set of rows is relabelled
         # each frame to show whichever gestures currently rank highest.
@@ -173,6 +221,39 @@ class GestureApp(ctk.CTk):
         if self.bundle is None:
             return ("No trained model found.\nRun:  python -m src.train")
         return f"Model loaded · {len(self.labels)} gestures"
+
+    def _set_mode(self, value: str):
+        self.mode = "asl" if "ASL" in value else "gesture"
+        self._smooth.clear()
+        self._clear_bars()
+        n = len(self.active_labels())
+        self.section_label.configure(
+            text=f"TOP {self.TOP_N} OF {n} "
+                 f"{'LETTERS' if self.mode == 'asl' else 'GESTURES'}")
+        if self.mode == "asl":
+            acc = (f" · {self.asl.test_accuracy:.1%} test acc"
+                   if self.asl.test_accuracy else "")
+            self.header_info.configure(text=f"Sign Language CNN (ONNX){acc}  ")
+            self.status.configure(
+                text="ASL letters: one hand, held still and well lit. "
+                     "J and Z are excluded — they need motion.")
+        else:
+            name = self.bundle["name"].replace("_", " ").title() if self.bundle else "-"
+            self.header_info.configure(text=f"MediaPipe landmarks  ·  {name}  ")
+            self.status.configure(text=self._initial_status())
+
+    def _toggle_classifier(self):
+        on = bool(self.clf_switch.get())
+        self.classifier = "geometric" if on else "learned"
+        self.clf_switch.configure(text="Geometric" if on else "Learned model")
+        self._smooth.clear()
+        self._clear_bars()
+        if self.mode == "gesture":
+            self.header_info.configure(
+                text=("Geometric rules  ·  calibrated on real hands  "
+                      if on else
+                      f"MediaPipe landmarks  ·  "
+                      f"{self.bundle['name'].replace('_', ' ').title()}  "))
 
     def _toggle_mirror(self):
         self._mirror = bool(self.mirror_switch.get())
@@ -239,7 +320,18 @@ class GestureApp(ctk.CTk):
                 n_hands = len(points) if points is not None else 0
 
                 probs = None
-                if features is not None:
+                if self.mode == "asl" and self.asl is not None:
+                    # the CNN reads one cropped hand, not the landmark vector
+                    if points:
+                        out = self.asl.predict(frame, points[0])
+                        if out is not None:
+                            _, _, probs, patch = out
+                            if patch is not None:      # only the CNN has one
+                                self._draw_patch_preview(annotated, patch)
+                elif self.classifier == "geometric":
+                    if points:
+                        probs = self.rules.predict_proba(points)
+                elif features is not None:
                     x = features.reshape(1, -1).astype(np.float32)
                     if hasattr(model, "predict_proba"):
                         probs = model.predict_proba(x)[0]
@@ -252,6 +344,19 @@ class GestureApp(ctk.CTk):
                     self._latest = (rgb, probs, n_hands)
                 self._fps_times.append(time.perf_counter())
         cap.release()
+
+    @staticmethod
+    def _draw_patch_preview(frame, patch, size=112):
+        """Show the 28x28 crop the CNN actually sees, in the frame corner."""
+        preview = cv2.resize(patch, (size, size), interpolation=cv2.INTER_NEAREST)
+        preview = cv2.cvtColor(preview, cv2.COLOR_GRAY2BGR)
+        h, w = frame.shape[:2]
+        x0, y0 = w - size - 10, 10
+        frame[y0:y0 + size, x0:x0 + size] = preview
+        cv2.rectangle(frame, (x0 - 1, y0 - 1), (x0 + size, y0 + size),
+                      (44, 201, 133), 2)
+        cv2.putText(frame, "CNN input", (x0, y0 + size + 16),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.45, (44, 201, 133), 1)
 
     # ------------------------------------------------------------- ui update
     def _refresh(self):
@@ -290,27 +395,31 @@ class GestureApp(ctk.CTk):
             self._clear_bars()
             return
 
-        # relabel the fixed rows with whichever gestures rank highest now
+        labels = self.active_labels()
+
+        # relabel the fixed rows with whichever classes rank highest now
         order = np.argsort(probs)[::-1][:self.TOP_N]
         for slot, idx in enumerate(order):
             p = float(probs[idx])
             self.bar_names[slot].configure(
-                text=self.labels[idx],
+                text=labels[idx] if idx < len(labels) else str(idx),
                 text_color="white" if slot == 0 else "#9A9A9A")
             self.bars[slot].set(p)
             self.bar_values[slot].configure(text=f"{p * 100:.0f}%")
 
         top = int(np.argmax(probs))
+        if top >= len(labels):          # classifier and label list out of step
+            return
         conf = float(probs[top])
         if conf < self._threshold:
             self.pred_label.configure(text="uncertain", text_color="#9A9A9A")
-            self.conf_label.configure(text=f"best guess {self.labels[top]} · {conf:.0%}")
+            self.conf_label.configure(text=f"best guess {labels[top]} · {conf:.0%}")
             return
 
         # majority vote over the last few frames kills single-frame flicker
         self._smooth.append(top)
         stable = Counter(self._smooth).most_common(1)[0][0]
-        self.pred_label.configure(text=self.labels[stable], text_color=ACCENT)
+        self.pred_label.configure(text=labels[stable], text_color=ACCENT)
         self.conf_label.configure(text=f"confidence {conf:.1%}")
 
     def on_close(self):

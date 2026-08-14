@@ -1,6 +1,6 @@
 {
   "dataset": {
-    "samples": 19644,
+    "samples": 24387,
     "features": 88,
     "classes": [
       "Open Palm",
@@ -13,65 +13,67 @@
       "Rock On",
       "Call Me",
       "Three",
+      "Four",
       "Gun",
       "Prayer",
       "Heart",
       "Time Out",
       "Frame",
-      "Cross"
+      "Cross",
+      "No Gesture"
     ]
   },
   "best_model": "mlp",
   "candidates": {
     "logistic_regression": {
-      "cv_accuracy_mean": 0.8086541520839962,
-      "cv_accuracy_std": 0.005672309181817759,
-      "test_accuracy": 0.8147111224230084,
-      "test_macro_f1": 0.8256126885215292,
-      "train_seconds": 20.03
+      "cv_accuracy_mean": 0.7073662721816523,
+      "cv_accuracy_std": 0.006593555926306749,
+      "test_accuracy": 0.7072570725707257,
+      "test_macro_f1": 0.7189047017549415,
+      "train_seconds": 30.02
     },
     "random_forest": {
-      "cv_accuracy_mean": 0.9255488386891505,
-      "cv_accuracy_std": 0.0028243513867225243,
-      "test_accuracy": 0.9261898701959786,
-      "test_macro_f1": 0.9320027497425843,
-      "train_seconds": 94.64
+      "cv_accuracy_mean": 0.8599615995635705,
+      "cv_accuracy_std": 0.005796481401656316,
+      "test_accuracy": 0.8624436244362443,
+      "test_macro_f1": 0.8654615013774687,
+      "train_seconds": 156.0
     },
     "svm_rbf": {
-      "cv_accuracy_mean": 0.940629971364938,
-      "cv_accuracy_std": 0.001957181864362672,
-      "test_accuracy": 0.9485874268261644,
-      "test_macro_f1": 0.9525550356158261,
-      "train_seconds": 74.8
+      "cv_accuracy_mean": 0.8874365691826052,
+      "cv_accuracy_std": 0.0031319855111685527,
+      "test_accuracy": 0.8954489544895449,
+      "test_macro_f1": 0.8969927343581813,
+      "train_seconds": 218.75
     },
     "mlp": {
-      "cv_accuracy_mean": 0.9548838689150493,
-      "cv_accuracy_std": 0.0030143733458038633,
-      "test_accuracy": 0.9628404174090099,
-      "test_macro_f1": 0.9656373937300149,
-      "train_seconds": 42.43
+      "cv_accuracy_mean": 0.9142449641965136,
+      "cv_accuracy_std": 0.005596087419410224,
+      "test_accuracy": 0.9259942599425994,
+      "test_macro_f1": 0.9281507464521681,
+      "train_seconds": 60.54
     }
   },
   "keras_mlp_test_accuracy": null,
-  "final_test_accuracy": 0.9628404174090099,
-  "final_test_macro_f1": 0.9656373937300149,
+  "final_test_accuracy": 0.9259942599425994,
+  "final_test_macro_f1": 0.9281507464521681,
   "classification_report": {
     "Open Palm": {
-      "precision": 0.9934426229508196,
-      "recall": 0.9934426229508196,
-      "f1-score": 0.9934426229508196,
+      "precision": 0.9868852459016394,
+      "recall": 0.9868852459016394,
+      "f1-score": 0.9868852459016394,
       "support": 305.0
     },
     "Fist": {
-      "precision": 0.9705882352941176,
-      "recall": 0.9763313609467456,
-      "f1-score": 0.9734513274336283,
-      "support": 169.0
+      "precision": 0.9810725552050473,
+      "recall": 0.9873015873015873,
+      "f1-score": 0.9841772151898734,
+      "support": 315.0
     },
     "Point": {
-      "precision": 0.9889705882352942,
-      "recall": 0.992619926199262,
-      "f1-score": 0.990791896869245,
+      "precision": 0.9642857142857143,
+      "recall": 0.996309963099631,
+      "f1-score": 0.9800362976406534,
       "support": 271.0
     },
     "OK": {
@@ -81,89 +83,101 @@
       "support": 67.0
     },
     "Peace": {
-      "precision": 0.8668941979522184,
-      "recall": 0.9071428571428571,
-      "f1-score": 0.8865619546247818,
+      "precision": 0.8678571428571429,
+      "recall": 0.8678571428571429,
+      "f1-score": 0.8678571428571429,
       "support": 280.0
     },
     "Thumbs Up": {
-      "precision": 0.9852941176470589,
-      "recall": 0.9781021897810219,
-      "f1-score": 0.9816849816849816,
-      "support": 137.0
+      "precision": 0.8458904109589042,
+      "recall": 0.8821428571428571,
+      "f1-score": 0.8636363636363636,
+      "support": 280.0
     },
     "Thumbs Down": {
-      "precision": 0.9572192513368984,
-      "recall": 0.9944444444444445,
-      "f1-score": 0.9754768392370572,
-      "support": 180.0
+      "precision": 0.9370629370629371,
+      "recall": 0.9571428571428572,
+      "f1-score": 0.9469964664310954,
+      "support": 280.0
     },
     "Rock On": {
-      "precision": 0.9230769230769231,
-      "recall": 0.9428571428571428,
-      "f1-score": 0.9328621908127208,
+      "precision": 0.9290780141843972,
+      "recall": 0.9357142857142857,
+      "f1-score": 0.9323843416370107,
       "support": 280.0
     },
     "Call Me": {
-      "precision": 0.950530035335689,
-      "recall": 0.9607142857142857,
-      "f1-score": 0.955595026642984,
+      "precision": 0.90625,
+      "recall": 0.8285714285714286,
+      "f1-score": 0.8656716417910447,
       "support": 280.0
     },
     "Three": {
-      "precision": 0.9473684210526315,
-      "recall": 0.9,
-      "f1-score": 0.9230769230769231,
+      "precision": 0.8096774193548387,
+      "recall": 0.8964285714285715,
+      "f1-score": 0.8508474576271187,
+      "support": 280.0
+    },
+    "Four": {
+      "precision": 0.896551724137931,
+      "recall": 0.8357142857142857,
+      "f1-score": 0.8650646950092421,
       "support": 280.0
     },
     "Gun": {
-      "precision": 0.951310861423221,
+      "precision": 0.8850174216027874,
       "recall": 0.9071428571428571,
-      "f1-score": 0.9287020109689214,
+      "f1-score": 0.8959435626102292,
       "support": 280.0
     },
     "Prayer": {
-      "precision": 0.9789473684210527,
-      "recall": 0.9964285714285714,
-      "f1-score": 0.9876106194690265,
+      "precision": 0.996415770609319,
+      "recall": 0.9928571428571429,
+      "f1-score": 0.9946332737030411,
       "support": 280.0
     },
     "Heart": {
-      "precision": 0.9849624060150376,
-      "recall": 0.9357142857142857,
-      "f1-score": 0.9597069597069597,
+      "precision": 0.9680851063829787,
+      "recall": 0.975,
+      "f1-score": 0.9715302491103203,
       "support": 280.0
     },
     "Time Out": {
       "precision": 1.0,
-      "recall": 0.9928571428571429,
-      "f1-score": 0.996415770609319,
+      "recall": 1.0,
+      "f1-score": 1.0,
       "support": 280.0
     },
     "Frame": {
       "precision": 1.0,
-      "recall": 0.9964285714285714,
-      "f1-score": 0.998211091234347,
+      "recall": 0.9857142857142858,
+      "f1-score": 0.9928057553956835,
       "support": 280.0
     },
     "Cross": {
-      "precision": 0.9515570934256056,
-      "recall": 0.9821428571428571,
-      "f1-score": 0.9666080843585237,
+      "precision": 0.9784172661870504,
+      "recall": 0.9714285714285714,
+      "f1-score": 0.974910394265233,
       "support": 280.0
     },
-    "accuracy": 0.9628404174090099,
+    "No Gesture": {
+      "precision": 0.7615384615384615,
+      "recall": 0.7071428571428572,
+      "f1-score": 0.7333333333333333,
+      "support": 280.0
+    },
+    "accuracy": 0.9259942599425994,
     "macro avg": {
-      "precision": 0.9656351326354105,
-      "recall": 0.966023069734429,
-      "f1-score": 0.9656373937300149,
-      "support": 3929.0
+      "precision": 0.9285602883482861,
+      "recall": 0.9285196632866666,
+      "f1-score": 0.9281507464521681,
+      "support": 4878.0
     },
     "weighted avg": {
-      "precision": 0.9632543767908948,
-      "recall": 0.9628404174090099,
-      "f1-score": 0.9628385667504767,
-      "support": 3929.0
+      "precision": 0.9260506257536917,
+      "recall": 0.9259942599425994,
+      "f1-score": 0.925620698876455,
+      "support": 4878.0
     }
   }
 }

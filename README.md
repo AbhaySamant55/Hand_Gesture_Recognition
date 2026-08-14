@@ -1,14 +1,17 @@
 # ✋ Hand Gesture Recognition
 
-Real-time recognition of **16 hand gestures — 11 one-handed and 5 two-handed** —
+Real-time recognition of **17 hand gestures — 12 one-handed and 5 two-handed** —
 from a webcam, built on **MediaPipe hand landmarks** instead of raw pixels.
 Ships with a desktop GUI, a web UI, a recording tool, and a Kaggle GPU notebook.
 
-**Test accuracy: 96.28%** (macro-F1 0.9656) over 16 classes.
+**Test accuracy: 92.60%** (macro-F1 0.9282) over 18 classes — the 17 gestures
+plus a **No Gesture** class, so an idle hand is not forced into a real sign.
 
 ---
 
 ## The gesture vocabulary
+
+![The 17 gestures](assets/gesture-vocabulary.png)
 
 | Gesture | Hands | Data | Description |
 |---|---|---|---|
@@ -16,18 +19,20 @@ Ships with a desktop GUI, a web UI, a recording tool, and a Kaggle GPU notebook.
 | Fist | 1 | recorded | Fingers curled, thumb not vertical |
 | Point | 1 | recorded | Index extended |
 | OK | 1 | recorded | Thumb and index form a ring |
-| Thumbs Up | 1 | recorded | Fist rotated, thumb upward |
-| Thumbs Down | 1 | recorded + synth | Fist rotated, thumb downward |
+| Thumbs Up | 1 | synthesised | Fist with the thumb clear of it, pointing up |
+| Thumbs Down | 1 | synthesised | The same shape, inverted |
 | Peace | 1 | synthesised | Index and middle in a V |
 | Rock On | 1 | synthesised | Index and little finger extended |
 | Call Me | 1 | synthesised | Thumb and little finger extended |
 | Three | 1 | synthesised | Index, middle and ring extended |
+| Four | 1 | synthesised | Four fingers extended, thumb folded in |
 | Gun | 1 | synthesised | Thumb up, index forward |
 | **Prayer** | **2** | synthesised | Palms pressed together, fingers up |
 | **Heart** | **2** | synthesised | Two curved hands forming a heart |
 | **Time Out** | **2** | synthesised | Flat hand across an upright one, a T |
 | **Frame** | **2** | synthesised | Two L-shapes framing a rectangle |
 | **Cross** | **2** | synthesised | Two pointing hands crossed into an X |
+| *No Gesture* | 1 | synthesised | A visible but idle hand — the negative class |
 
 ---
 
@@ -71,7 +76,7 @@ Thumbs Down are the same hand shape and only rotation separates them.
 
 ## Where the training data comes from
 
-Recording 16 gestures by hand is hours of work. Writing a hand model from
+Recording 17 gestures by hand is hours of work. Writing a hand model from
 scratch produces landmarks that do not look like MediaPipe output, and models
 trained on those collapse on a real webcam. This project takes a third route.
 
@@ -117,32 +122,90 @@ classes: **94.8%** overall, with all five two-handed signs at 98.8–100%.
 
 ---
 
-## A bug this process caught
+## Two bugs this process caught, and one wrong turn
 
-`Fist` was declared as *thumb extended, four fingers curled*. So were `Thumbs
-Up` and `Thumbs Down` — **identical finger specifications**, differing only by
-rotation.
+### Thumbs Up read as Call Me
 
-Checking the recorded data showed why that mattered: **43.5% of the 1,572 real
-`Fist` captures have the thumb pointing straight up.** They *are* thumbs-up
-gestures. The three classes were being trained on overlapping data, and the
-model was separating them by noticing which samples were recorded and which
-were synthesised — a shortcut that would have evaporated the moment all three
-came from a live camera.
+Live on a webcam, a thumbs-up was being called Call Me. Those two differ by
+**exactly one finger** — the little finger — and Call Me was synthesised while
+Thumbs Up was not, so the model had learned the difference between two *data
+sources* rather than between two hands.
 
-The fix was to stop treating orientation as incidental and partition the
-recordings by it:
+Four ways of measuring "is this finger extended?" were scored against the real
+recordings by how cleanly they separate the two states (AUC, 0.5 = useless):
 
-| Class | Rule on the recorded captures | Samples |
-|---|---|---|
-| Thumbs Up | thumb within 40° of straight up | 684 real |
-| Thumbs Down | thumb within 40° of straight down | 43 real + 857 synthesised |
-| Fist | everything else | 845 real |
+| finger | wrist_dist | ratio | curl_angle | tip_vs_pip |
+|---|---|---|---|---|
+| index | **0.9917** | 0.9757 | 0.9666 | 0.9444 |
+| middle | **0.9878** | 0.9652 | 0.9544 | 0.9216 |
+| ring | **0.9803** | 0.9758 | 0.9586 | 0.9328 |
+| pinky | 0.9787 | **0.9788** | 0.9633 | 0.9214 |
 
-That turned Thumbs Up from a synthesised class into a **recorded** one, and the
-three are now separated by real data on both sides. Overall accuracy barely
-moved (95.92% → 96.28%), but the earlier number was partly measuring the wrong
-thing.
+The little finger is detectable at ~96%, so the distinction was always
+measurable — the classifier simply had no clean data teaching it. That is what
+`src/rules.py` is for (below).
+
+### The wrong turn: Fist read as Thumbs Up
+
+The first fix assumed a recorded fist whose thumb points upward *is* a
+thumbs-up, and split the recordings on thumb orientation. That was wrong, and
+measuring it said so:
+
+| | thumb protrusion |
+|---|---|
+| Point (thumb tucked) | 0.360 |
+| **Fist, thumb pointing up** | **0.603** |
+| **Fist, any other rotation** | **0.718** |
+| Open palm (thumb spread) | 1.651 |
+
+The thumb-up fists have *lower* protrusion than ordinary fists — effect size
+0.42. They are not thumbs-up at all, just fists that happen to be rotated. The
+shipped recordings contain **no genuine thumbs-up**, and splitting on rotation
+turned every fist into one.
+
+Orientation was never the discriminator. **Protrusion** is: how far the thumb
+stands clear of the curled fingers. A fist rotated thumb-upward is still a fist
+because the thumb has not moved relative to the hand. `Fist` now requires
+protrusion below 0.95 and `Thumbs Up` above it, with the threshold sitting
+between the measured 0.72 and 1.65.
+
+---
+
+## The geometric classifier
+
+Because 12 of the 18 classes are synthesised, the learned model inherits their
+distribution — which is what produced the misreads above. `src/rules.py`
+therefore **measures** the hand instead of learning it, and is what the GUI uses
+by default:
+
+```
+landmarks -> per-finger extended/curled scores + orientation + thumb protrusion
+          -> score every gesture definition -> ranked list
+```
+
+Nothing is trained, so nothing can be distorted by synthetic data, and every
+decision is inspectable — `explain()` reports exactly which finger disagreed.
+Every threshold was calibrated against the 4,787 real recordings.
+
+On those recordings:
+
+| Recorded gesture | Correct |
+|---|---|
+| Open Palm | 96.7% |
+| OK | 94.7% |
+| Fist | 90.0% |
+| Point | 87.7% |
+| **Overall** | **92.2%** |
+
+and on the specific failures: real fists now read as Fist 94.6% of the time,
+with only 1.9% leaking to Thumbs Up and 1.3% to Call Me.
+
+The thumb remains the weakest signal — none of the extension metrics exceed
+AUC 0.79 for it, because it does not fold like the other fingers. Gestures
+separated *only* by the thumb are correspondingly less certain, which is why
+`Gun` is distinguished from `Point` by the **thumb-to-index angle** instead.
+
+The **Geometric** switch in the GUI toggles between this and the learned model.
 
 ---
 
@@ -152,27 +215,29 @@ Five-fold cross-validated on the training split; the winner is saved.
 
 | Model | CV accuracy | Test accuracy | Macro F1 |
 |---|---|---|---|
-| Logistic Regression | 0.8087 | 0.8147 | 0.8256 |
-| Random Forest | 0.9255 | 0.9262 | 0.9320 |
-| SVM (RBF) | 0.9406 | 0.9486 | 0.9526 |
-| **MLP (scikit-learn)** ← saved | **0.9549** | **0.9628** | **0.9656** |
+| Logistic Regression | 0.7074 | 0.7073 | 0.7189 |
+| Random Forest | 0.8600 | 0.8624 | 0.8655 |
+| SVM (RBF) | 0.8874 | 0.8954 | 0.8970 |
+| **MLP (scikit-learn)** ← saved | **0.9142** | **0.9260** | **0.9282** |
 
-Sixteen classes are a much harder problem than the original four, where every
-model cleared 99%: logistic regression drops to 0.81, and the gap between a
-linear boundary and a small neural net widens to 15 points.
+Eighteen classes are a far harder problem than the original four, where every
+model cleared 99%. Logistic regression falls to 0.71 and the gap between a
+linear boundary and a small neural net opens to 22 points — the classes are no
+longer separable by a hyperplane in the raw feature space.
 
 Per-class F1 on the held-out test set:
 
 | Gesture | F1 | | Gesture | F1 |
 |---|---|---|---|---|
-| OK | 1.0000 | | Cross | 0.9666 |
-| Frame | 0.9982 | | Heart | 0.9597 |
-| Time Out | 0.9964 | | Call Me | 0.9556 |
-| Open Palm | 0.9934 | | Rock On | 0.9329 |
-| Point | 0.9908 | | Gun | 0.9287 |
-| Prayer | 0.9876 | | Three | 0.9231 |
-| Thumbs Up | 0.9817 | | Peace | 0.8866 |
-| Thumbs Down | 0.9755 | | Fist | 0.9735 |
+| OK | 1.0000 | | Thumbs Down | 0.9470 |
+| Time Out | 1.0000 | | Rock On | 0.9324 |
+| Prayer | 0.9946 | | Gun | 0.8959 |
+| Frame | 0.9928 | | Peace | 0.8679 |
+| Open Palm | 0.9869 | | Call Me | 0.8657 |
+| Fist | 0.9842 | | Four | 0.8651 |
+| Point | 0.9800 | | Thumbs Up | 0.8636 |
+| Cross | 0.9749 | | Three | 0.8508 |
+| Heart | 0.9715 | | No Gesture | 0.7333 |
 
 The two-handed signs score highest — two hands in a fixed spatial relationship
 is a very distinctive signal. The weakest is `Peace` (0.8866), which shares an
@@ -208,7 +273,7 @@ pip install -r requirements.txt
 
 ```bash
 python -m src.download_data       # fetch the real recordings (~3.6 MB)
-python -m src.build_dataset       # real + synthesised -> 19,644 samples
+python -m src.build_dataset       # real + synthesised -> 24,387 samples
 python -m src.train               # cross-validate, save the best
 python -m src.evaluate            # confusion matrix + recall figures
 python -m src.validate_synthesis  # reproduce the transfer measurement
@@ -246,6 +311,42 @@ Re-run `build_dataset` and `train` and that class is now backed by your data.
 
 ---
 
+## ASL letters — the second track
+
+![The ASL alphabet](assets/asl-alphabet.png)
+
+A separate model reads the **24 static letters of the ASL alphabet**. Note the
+motion arrows on **J** and **Z** in the chart above: both letters are *defined*
+by movement — J traces a hook, Z a zigzag — so no single frame can represent
+them, and every still-image model excludes them. That is why the count is 24
+and not 26.
+
+Two implementations are provided, and the second exists because the first does
+not survive contact with a webcam:
+
+| | Sign Language MNIST CNN | Landmark classifier |
+|---|---|---|
+| Notebook | `kaggle_sign_language_cnn.ipynb` | `kaggle_asl_landmarks.ipynb` |
+| Input | 28×28 grey pixels | 21 hand joints |
+| Reported accuracy | 99.9% | measured against a *different photographer* |
+| Live behaviour | poor | the one to use |
+
+**That 99.9% is misleading, and worth understanding.** Sign Language MNIST was
+generated from roughly 1,700 photographs by cropping and augmenting them, so
+its train and test splits are augmented copies of the same source images — the
+figure measures memorisation of one photo session. At 28×28 the network also has
+little to go on but brightness: feeding it a flat bright image returns "H" with
+98% confidence, which is exactly what a washed-out webcam crop looks like.
+
+The landmark version applies the same fix that makes the gesture model work —
+classify joint positions, which carry no skin tone, sleeve or lighting
+information — and reports a cross-photographer score instead. Expect a lower
+headline number and prefer it.
+
+`M`, `N`, `S`, `T` and `E` remain the weak letters either way: all are a fist
+with the thumb in slightly different places, so the fingers occlude one another
+and 2D joint estimates get unreliable.
+
 ## Deep-learning track (Kaggle GPU)
 
 [`notebooks/kaggle_sign_language_cnn.ipynb`](notebooks/kaggle_sign_language_cnn.ipynb)
@@ -267,17 +368,27 @@ the image-based counterpart to the landmark model here.
 ├── data/
 │   ├── raw/keypoint.csv      # 4,787 real recordings
 │   ├── raw/recorded/         # anything you record yourself
-│   └── gesture_dataset.npz   # assembled 16-class set (19,644 x 88)
-├── models/gesture_classifier.joblib
-├── notebooks/kaggle_sign_language_cnn.ipynb
+│   └── gesture_dataset.npz   # assembled 18-class set (24,387 x 88)
+├── assets/                   # gesture and ASL reference charts
+├── models/
+│   ├── gesture_classifier.joblib
+│   └── sign_language_cnn.onnx   # ASL CNN, converted for onnxruntime
+├── notebooks/
+│   ├── kaggle_sign_language_cnn.ipynb    # ASL letters from pixels
+│   ├── kaggle_asl_landmarks.ipynb        # ASL letters from landmarks
+│   └── kaggle_real_landmarks_hagrid.ipynb# real landmarks for the gestures
 ├── reports/                  # metrics.json, confusion matrix, recall chart
+├── scripts/export_asl_onnx.py
 └── src/
     ├── config.py             # paths + hyper-parameters
-    ├── gestures.py           # the 16-gesture vocabulary
+    ├── gestures.py           # the gesture vocabulary and its definitions
     ├── handframe.py          # palm-frame decomposition, finger geometry
+    ├── rules.py              # the geometric classifier (GUI default)
     ├── synth.py              # pose-grafting sample generation
     ├── landmarks.py          # MediaPipe wrapper + the 88-dim encoding
+    ├── asl.py                # ASL letters: landmark model, ONNX CNN fallback
     ├── build_dataset.py      # real + synthesised -> training set
+    ├── use_real_landmarks.py # import HaGRID landmarks over the synthetic data
     ├── dataset.py            # loading and stratified splitting
     ├── train.py              # cross-validate 4 models, save the best
     ├── evaluate.py           # confusion matrix + figures
